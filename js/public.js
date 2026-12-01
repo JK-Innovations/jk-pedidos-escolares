@@ -6,7 +6,7 @@
   // Así /harder no cambia aunque se creen escuelas nuevas; cada escuela nueva usa su propio ?p=.
   const HARDER_SLUG = '73196439ad0bf8daa1';
   let slug = new URLSearchParams(location.search).get('p') || HARDER_SLUG;
-  const blank = () => ({ group: '', prod: '', model: '', age: '', color: '', size: '', qty: '1', text: '' });
+  const blank = () => ({ group: '', student: '', prod: '', model: '', age: '', color: '', size: '', qty: '1', text: '' });
   const S = { data: null, fatal: '', step: 1, f: { name: '', role: '', contact: '' }, o: blank(), draft: false, lines: [], errs: {}, ack: false, sending: false, done: null, reqKey: uuid(), added: '', zoom: '', submitErr: '' };
   // Retire this disposable test link without deleting its audit history.
   const retiredTestSlug = '1f1d0fe52f08c9394c';
@@ -95,10 +95,13 @@
     }).join('');
   }
 
-  function groupPicker() {
+  function groupPicker(p) {
     const locked = S.data.mode === 'each' && S.lines.length > 0;
-    const label = JK.lang === 'es' ? '¿Para qué maestra o salón son estas prendas?' : 'Which teacher or classroom are these items for?';
-    return `<div class="col" style="background:var(--blue-tint);border-radius:12px;padding:12px 14px"><label>${label}<select id="item-group" data-o="group" data-re ${locked ? 'disabled' : ''}>${opts([{ v: '', l: T('pick') }, ...S.data.groups.map(g => ({ v: g.id, l: gl(g) }))], S.o.group)}</select></label>${err('group')}${locked ? `<div class="muted">${T('lockNote')}</div>` : ''}</div>`;
+    const staff = p && p.category === 'staff';
+    return `<div class="col" style="background:var(--blue-tint);border-radius:12px;padding:12px 14px"><div class="grid">
+      <label>${T('groupAsk')}<select id="item-group" data-o="group" data-re ${locked ? 'disabled' : ''}>${opts([{ v: '', l: T('pick') }, ...S.data.groups.map(g => ({ v: g.id, l: gl(g) }))], S.o.group)}</select>${err('group')}</label>
+      <label>${T('studentName')}<input data-o="student" value="${esc(S.o.student || '')}" maxlength="120" autocomplete="off" autocapitalize="words"/>${err('student')}${staff ? `<span class="muted">${T('studentStaffHint')}</span>` : ''}</label>
+      </div>${locked ? `<div class="muted">${T('lockNote')}</div>` : ''}</div>`;
   }
 
   function showErrors(e) {
@@ -124,7 +127,7 @@
         ${ph ? `<button class="lk" data-act="zoom" data-src="${esc(ph)}" style="text-align:left">${T('enlarge')}</button>` : ''}
         ${col && !col.photo && ph ? `<div class="muted">${T('refPhoto').replace('{c}', esc(loc(col)))}</div>` : ''}</div>
       <div class="col" style="flex:2 1 300px">
-        ${groupPicker()}
+        ${groupPicker(p)}
         ${p.models.length ? `<label>${T('model')}<select data-o="model" data-re>${opts([{ v: '', l: T('pick') }, ...p.models.map(m => ({ v: m.id, l: loc(m.label) + ' · ' + m.code }))], o.model)}</select>${err('model')}</label>` : ''}
         ${needsAge(p) ? `<label>${T('ageType')}<select data-o="age" data-re data-clr="size">${opts([{ v: '', l: T('pick') }, ...p.ages.map(a => ({ v: a, l: T(a === 'child' ? 'youth' : 'adultW') }))], o.age)}</select>${err('age')}</label>` : ''}
         <div><div style="font-size:13px;font-weight:600;margin-bottom:6px">${T('color')}: <span style="color:var(--terracotta)">${col ? esc(loc(col)) : '—'}</span></div>
@@ -148,7 +151,7 @@
       const rows = by[gid].map(l => {
         const p = P(l.prod), c = colorOf(p, l.color), m = p.models.find(x => x.id === l.model), u = price(p, l.age, l.size), ph = photoOf(p, c);
         if (u == null) unk = true; else sum += u * l.qty;
-        const nm = `<td style="width:60px">${ph ? `<img class="thumb" src="${esc(ph)}" alt=""/>` : ''}</td><td><b>${esc(loc(p.name))}${m ? ' · ' + esc(m.code) : ''}</b><div class="muted">${m ? esc(loc(m.label)) + ' · ' : ''}${esc(loc(c))}${review ? '' : ' · ' + esc(szl(l))}</div>${l.text ? `<div style="font-weight:700">“${esc(l.text)}”</div>` : ''}</td>`;
+        const nm = `<td style="width:60px">${ph ? `<img class="thumb" src="${esc(ph)}" alt=""/>` : ''}</td><td><b>${esc(loc(p.name))}${m ? ' · ' + esc(m.code) : ''}</b><div class="muted">${m ? esc(loc(m.label)) + ' · ' : ''}${esc(loc(c))}${review ? '' : ' · ' + esc(szl(l))}</div><div>${esc(T('studentName'))}: <b>${esc((l.student || '').trim() || '—')}</b></div>${l.text ? `<div style="font-weight:700">“${esc(l.text)}”</div>` : ''}</td>`;
         const act = `<td style="white-space:nowrap"><button class="lk" data-act="edit" data-id="${l.id}">${T('edit')}</button><button class="lk" data-act="del" data-id="${l.id}">${T('remove')}</button></td>`;
         return review ? `<tr>${nm}<td>${esc(szl(l))}</td><td class="num">${l.qty}</td><td class="num">${money(u)}</td><td class="num">${u == null ? '—' : money(u * l.qty)}</td>${act}</tr>` : `<tr>${nm}<td class="num">× ${l.qty}</td>${act}</tr>`;
       }).join('');
@@ -177,9 +180,14 @@
       <div class="row between"><button class="btn ghost" data-act="to2" ${S.sending ? 'disabled' : ''}>← ${T('back')}</button><button class="btn" data-act="submit" ${S.sending ? 'disabled' : ''}>${S.sending ? T('sending') : T('submit')}</button></div></div>`;
   }
   function step4() {
+    const rows = S.lines.map(l => {
+      const g = G(l.group), p = P(l.prod);
+      return `<tr><td>${esc(g ? g.teacher : '—')}</td><td><b>${esc((l.student || '').trim() || '—')}</b></td><td>${esc(p ? loc(p.name) : '')}</td><td class="num">${l.qty}</td></tr>`;
+    }).join('');
     return `<div class="card col" style="border-color:var(--deep-blue)"><div class="eyebrow">${T('doneTitle')}</div>
       <div style="font-size:34px;font-weight:800;color:var(--terracotta)">${esc(S.done.number)}</div><div class="muted">${T('doneNum')}</div>
       <p style="margin:0">${T('doneMsg')}</p>${S.done.duplicate ? `<div style="background:var(--blue-tint);padding:10px 14px;border-radius:10px;font-weight:600">${T('dupMsg')}</div>` : ''}
+      ${rows ? `<div class="scroll"><table><thead><tr><th>${T('teacher')}</th><th>${T('studentName')}</th><th>${T('product')}</th><th class="num">${T('qty')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
       <div class="row"><button class="btn" data-act="another">${T('another')}</button></div></div>`;
   }
 
@@ -195,6 +203,9 @@
 
   function validLine() {
     const o = S.o, e = {}, p = P(o.prod); if (!G(o.group)) e.group = T('eGroup'); if (!p) { e.prod = T('eProd'); return { e }; }
+    const student = String(o.student || '').replace(/[\u0000-\u001f]/g, '').trim();
+    if (student.length > 120) e.student = T('eStudentBad');
+    else if (p.category !== 'staff' && !student) e.student = T('eStudent');
     if (p.models.length && !o.model) e.model = T('eModel'); if (needsAge(p) && !o.age) e.age = T('eAge');
     if (!colorOf(p, o.color)) e.color = T('eColor'); if (!o.size || !sizeList(p, o.age).includes(o.size)) e.size = T('eSize');
     const ind = p.personalization !== 'none', q = ind ? 1 : Number(o.qty);
@@ -205,8 +216,9 @@
     const { e, q, ind } = validLine();
     if (Object.keys(e).length) { showErrors(e); return false; }
     const o = S.o;
-    S.lines.push({ id: uuid(), group: o.group, prod: o.prod, model: o.model, age: o.age, color: o.color, size: o.size, qty: q, text: ind ? o.text.trim() : '' });
-    S.o = { ...o, size: '', qty: '1', text: '' }; S.draft = false; S.errs = {}; S.added = T('added');
+    const student = String(o.student || '').replace(/[\u0000-\u001f]/g, '').trim();
+    S.lines.push({ id: uuid(), group: o.group, student, prod: o.prod, model: o.model, age: o.age, color: o.color, size: o.size, qty: q, text: ind ? o.text.trim() : '' });
+    S.o = { ...o, student, size: '', qty: '1', text: '' }; S.draft = false; S.errs = {}; S.added = T('added');
     return true;
   }
   const acts = {
@@ -217,14 +229,14 @@
       if (S.step === 1) { const e = {}; if (!S.f.name.trim()) e.name = T('eName'); if (!S.f.role) e.role = T('eRole'); if (!S.f.contact.trim()) e.contact = T('eContact'); if (Object.keys(e).length) { S.errs = e; return render(); } }
       S.step = 2; S.errs = {}; render();
     },
-    to3: () => { if (S.o.prod && S.draft && !appendLine()) return; if (!S.lines.length) return showErrors({ lines: T('eLines') }); S.step = 3; S.errs = {}; S.ack = false; S.o = { ...blank(), group: S.o.group }; S.draft = false; render(); },
-    choose: el => { S.o = { ...blank(), group: S.o.group, prod: el.dataset.id }; S.draft = true; S.errs = {}; S.added = ''; render(); const pn = document.getElementById('panel'); if (pn) window.scrollTo({ top: pn.getBoundingClientRect().top + window.scrollY - 12 }); },
-    closePanel: () => { S.o = { ...blank(), group: S.o.group }; S.draft = false; S.errs = {}; S.added = ''; render(); },
+    to3: () => { if (S.o.prod && S.draft && !appendLine()) return; if (!S.lines.length) return showErrors({ lines: T('eLines') }); S.step = 3; S.errs = {}; S.ack = false; S.o = { ...blank(), group: S.o.group, student: S.o.student }; S.draft = false; render(); },
+    choose: el => { S.o = { ...blank(), group: S.o.group, student: S.o.student, prod: el.dataset.id }; S.draft = true; S.errs = {}; S.added = ''; render(); const pn = document.getElementById('panel'); if (pn) window.scrollTo({ top: pn.getBoundingClientRect().top + window.scrollY - 12 }); },
+    closePanel: () => { S.o = { ...blank(), group: S.o.group, student: S.o.student }; S.draft = false; S.errs = {}; S.added = ''; render(); },
     color: el => { S.o.color = el.dataset.id; S.draft = true; render(); },
     addLine: () => {
       if (appendLine()) render();
     },
-    edit: el => { const l = S.lines.find(x => x.id === el.dataset.id); if (!l) return; S.lines = S.lines.filter(x => x !== l); S.o = { group: l.group, prod: l.prod, model: l.model, age: l.age, color: l.color, size: l.size, qty: String(l.qty), text: l.text }; S.draft = true; S.step = 2; S.added = ''; render(); },
+    edit: el => { const l = S.lines.find(x => x.id === el.dataset.id); if (!l) return; S.lines = S.lines.filter(x => x !== l); S.o = { group: l.group, student: l.student || '', prod: l.prod, model: l.model, age: l.age, color: l.color, size: l.size, qty: String(l.qty), text: l.text }; S.draft = true; S.step = 2; S.added = ''; render(); },
     del: el => { S.lines = S.lines.filter(x => x.id !== el.dataset.id); render(); },
     zoom: el => { S.zoom = el.dataset.src; render(); }, unzoom: () => { S.zoom = ''; render(); },
     another: () => { S.lines = []; S.done = null; S.reqKey = uuid(); S.step = 1; S.ack = false; S.o = blank(); S.draft = false; S.errs = {}; render(); },
@@ -234,10 +246,14 @@
       S.sending = true; S.submitErr = ''; render();
       const { data, error } = await JK.sb().rpc('public_submit_order', {
         p_slug: slug, p_request_key: S.reqKey, p_name: S.f.name.trim(), p_role: S.f.role, p_contact: S.f.contact.trim(),
-        p_lines: S.lines.map(l => ({ group_id: l.group, product_id: l.prod, model_id: l.model, color_id: l.color, age: l.age, size: l.size, qty: l.qty, personalization: l.text }))
+        p_lines: S.lines.map(l => ({ group_id: l.group, product_id: l.prod, model_id: l.model, color_id: l.color, age: l.age, size: l.size, qty: l.qty, personalization: l.text, student_name: (l.student || '').trim() }))
       });
       S.sending = false;
-      if (error) { S.submitErr = /period_closed/.test(error.message) ? T('eClosed') : T('eServer'); return render(); }
+      if (error) {
+        const msg = error.message || '';
+        S.submitErr = /period_closed/.test(msg) ? T('eClosed') : /student_name_required/.test(msg) ? T('eStudent') : /student_name_invalid/.test(msg) ? T('eStudentBad') : T('eServer');
+        return render();
+      }
       S.done = data; S.step = 4; render();
     }
   };

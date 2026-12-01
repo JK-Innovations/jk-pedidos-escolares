@@ -220,3 +220,13 @@ copyIframe:['Copiar código','Copy code'],
 iframeCopied:['Código copiado.','Code copied.'],
 schoolReady:['Escuela creada. Ahora agrega sus prendas y revisa sus maestras; al final ábrela y copia su enlace.','School created. Now add its garments and check its teachers; then open it and copy its link.']
 });
+Object.assign(window.JK_DICT, {
+groupAsk:['¿Para qué maestra o salón son estas prendas?','Which teacher or classroom are these items for?'],
+studentName:['Nombre y apellido del alumno','Student full name'],
+student:['Alumno','Student'],
+studentStaffHint:['Opcional en ropa de personal.','Optional for staff apparel.'],
+eStudent:['Escribe el nombre y apellido del alumno.','Enter the student’s full name.'],
+eStudentBad:['El nombre del alumno puede tener hasta 120 caracteres.','The student name can be up to 120 characters.'],
+x_student_name_required:['Escribe el nombre y apellido del alumno.','Enter the student’s full name.'],
+x_student_name_invalid:['El nombre del alumno no es válido.','The student name is not valid.']
+});

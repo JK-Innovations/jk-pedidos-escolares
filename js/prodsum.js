@@ -79,8 +79,8 @@ window.JKProd = (function () {
     const list = Array.from(rows.values()).sort((a, b) =>
       [a.code, a.name, a.model, a.color, a.design, a.groupLabel].join('\u0001').localeCompare([b.code, b.name, b.model, b.color, b.design, b.groupLabel].join('\u0001'), 'es'));
     pers.sort((a, b) =>
-      [a.code, a.name, a.groupLabel, a.sizeLabel, a.orderNumber, a.personalization].join('\u0001')
-        .localeCompare([b.code, b.name, b.groupLabel, b.sizeLabel, b.orderNumber, b.personalization].join('\u0001'), 'es'));
+      [a.code, a.name, a.groupLabel, a.student || '', a.sizeLabel, a.orderNumber, a.personalization].join('\u0001')
+        .localeCompare([b.code, b.name, b.groupLabel, b.student || '', b.sizeLabel, b.orderNumber, b.personalization].join('\u0001'), 'es'));
     const grand = { qty: {}, total: 0 };
     columns.forEach(c => { grand.qty[c] = 0; });
     list.forEach(r => {
