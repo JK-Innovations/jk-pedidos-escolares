@@ -76,6 +76,8 @@ body.admin .badge.light{background:#C16D4B;color:#fff}
 body.admin .badge.red{background:#9A4A3C;color:#fff}
 body.admin .toast{background:#274969;border-radius:6px;box-shadow:none}
 body.admin .del-error{background:#F4E6E1;color:#9A4A3C;padding:12px 14px;border-radius:6px;font-weight:700}
+body.admin .del-fields{display:flex;flex-direction:column;gap:10px;max-width:560px}
+body.admin .del-fields textarea{min-height:88px;resize:vertical}
 @media (max-width:800px){
   body.admin .main{padding:20px 16px 40px}
 }
