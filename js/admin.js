@@ -3,7 +3,7 @@
   const { T, esc, money, loc, fd, fdt, szl, dsc, logoSrc } = JK;
   const root = document.getElementById('app');
   const A = { user: null, ok: false, msg: '', D: null, loading: false, view: 'schools', fSchool: 'all', fPeriod: 'all', orderSel: null, delSel: null, cfg: null, editPeriod: null, newFor: null, schoolForm: null, editProd: null,
-    toast: '', rType: 'prodsum', rGroup: 'all', rLang: JK.lang, rPaper: 'letter', rStatus: 'all', rByGroup: false, gate: '', recovery: false, showPass: false, sending: false, authReady: false, f: {}, pq: {}, eq: {}, dq: {}, pf: {}, zoom: '', more: {}, g: null };
+    toast: '', rType: 'prodsum', rGroup: 'all', rLang: JK.lang, rPaper: 'letter', rStatus: 'all', rByGroup: false, rFrom: '', rTo: '', rOrder: 'all', rQuick: '', rRangeNote: '', delErr: null, lastReport: '', gate: '', recovery: false, showPass: false, sending: false, authReady: false, f: {}, pq: {}, eq: {}, dq: {}, pf: {}, zoom: '', more: {}, g: null };
   const sb = () => JK.sb();
   const recoveryFromHash = () => { const raw = (location.hash || '').replace(/^#/, ''); return !!raw && new URLSearchParams(raw).get('type') === 'recovery'; };
   const markRecovery = () => { A.recovery = true; try { sessionStorage.setItem('jk_pw_recovery', '1'); } catch (e) {} };
@@ -71,12 +71,89 @@
   const pname = p => D().sch[p.school_id].name + ' · ' + rng(p);
   const fPeriods = () => D().periods.filter(p => (A.fSchool === 'all' || p.school_id === A.fSchool) && (A.fPeriod === 'all' || p.id === A.fPeriod));
   const sortKey = r => [r.design, loc(r.product_name, 'es'), loc(r.model_label, 'es'), loc(r.color_name, 'es'), r.age, String(r.size).padStart(3, '0')].join('~');
-  function prodRows(pid, gid) {
+  const laDay = iso => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return d.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+  };
+  const datesActive = () => !!(A.rFrom || A.rTo || A.rQuick);
+  function selectedOrder() {
+    if (!A.rOrder || A.rOrder === 'all') return null;
+    const o = D().ord[A.rOrder];
+    if (!o || !fPeriods().some(p => p.id === o.period_id) || o.status === 'cancelled') return null;
+    return o;
+  }
+  function confirmedDay(orderId) {
+    let best = '';
+    D().hist.forEach(h => { if (h.order_id === orderId && h.action === 'confirmed' && h.at && h.at > best) best = h.at; });
+    return best ? laDay(best) : '';
+  }
+  function dayInRange(day) {
+    if (!day) return false;
+    if (A.rFrom && day < A.rFrom) return false;
+    if (A.rTo && day > A.rTo) return false;
+    return true;
+  }
+  function reportOrderOk(o) {
+    if (!o) return false;
+    const picked = selectedOrder();
+    if (A.rOrder && A.rOrder !== 'all' && (!picked || o.id !== picked.id)) return false;
+    if (!datesActive()) return true;
+    return dayInRange(laDay(o.created_at)) || dayInRange(confirmedDay(o.id));
+  }
+  const reportLineOk = l => reportOrderOk(D().ord[l.order_id]);
+  function reportCoversPeriod(pid) {
+    if (selectedOrder()) return false;
+    if (!datesActive()) return true;
+    const p = D().per[pid];
+    if (!p) return false;
+    const from = A.rFrom || p.open_date, to = A.rTo || p.close_date;
+    return from <= p.open_date && to >= p.close_date;
+  }
+  function visibleBounds() {
+    const ps = fPeriods();
+    if (!ps.length) return { open: '', close: '' };
+    return { open: ps.map(p => p.open_date).sort()[0], close: ps.map(p => p.close_date).sort().slice(-1)[0] };
+  }
+  function orderLabel(l) {
+    const o = selectedOrder();
+    if (!o) return T('fAll', l);
+    return o.number + ' · ' + fd(laDay(o.created_at), l);
+  }
+  function rangeLabel(l, p) {
+    const from = datesActive() ? (A.rFrom || (p && p.open_date) || '') : (p ? p.open_date : '');
+    const to = datesActive() ? (A.rTo || (p && p.close_date) || '') : (p ? p.close_date : '');
+    if (from && to && from === to) return fd(from, l);
+    return fd(from, l) + ' – ' + fd(to, l);
+  }
+  function readLastReport() {
+    if (A.lastReport) return A.lastReport;
+    try { A.lastReport = localStorage.getItem('jk_last_report') || ''; } catch (e) { A.lastReport = ''; }
+    return A.lastReport;
+  }
+  function rememberReport() {
+    const stamp = new Date().toISOString();
+    A.lastReport = stamp;
+    try { localStorage.setItem('jk_last_report', stamp); } catch (e) {}
+  }
+  function reportOrderOpts() {
+    const rows = D().orders.filter(o => o.status !== 'cancelled' && fPeriods().some(p => p.id === o.period_id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return [{ v: 'all', l: T('fAll') }].concat(rows.map(o => ({ v: o.id, l: o.number + ' · ' + fd(laDay(o.created_at)) + ' · ' + D().lines.filter(l => l.order_id === o.id).reduce((a, l) => a + l.qty, 0) })));
+  }
+  function prodRows(pid, gid, onlyReport) {
     const m = {};
-    act(pid).forEach(l => { if (gid && gid !== 'all' && l.group_id !== gid) return; (m[l.variant_key] = m[l.variant_key] || { key: l.variant_key, src: l, ordered: 0 }).ordered += l.qty; });
-    if (!gid || gid === 'all') D().progress.filter(p => p.period_id === pid).forEach(p => { if (!m[p.variant_key]) m[p.variant_key] = { key: p.variant_key, src: p.meta, ordered: 0 }; });
-    return Object.values(m).map(r => { const pr = D().prog[pid + '|' + r.key], prepared = pr ? pr.prepared : 0; return { ...r.src, key: r.key, ordered: r.ordered, prepared, pending: Math.max(0, r.ordered - prepared), flag: !!pr && pr.at_total !== r.ordered, was: pr ? pr.at_total : 0 }; })
-      .sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+    act(pid).forEach(l => {
+      if (onlyReport && !reportLineOk(l)) return;
+      if (gid && gid !== 'all' && l.group_id !== gid) return;
+      (m[l.variant_key] = m[l.variant_key] || { key: l.variant_key, src: l, ordered: 0 }).ordered += l.qty;
+    });
+    const full = !onlyReport || reportCoversPeriod(pid);
+    if (full && (!gid || gid === 'all')) D().progress.filter(p => p.period_id === pid).forEach(p => { if (!m[p.variant_key]) m[p.variant_key] = { key: p.variant_key, src: p.meta, ordered: 0 }; });
+    return Object.values(m).map(r => {
+      const pr = D().prog[pid + '|' + r.key], prepared = pr ? pr.prepared : 0;
+      return { ...r.src, key: r.key, ordered: r.ordered, prepared: full ? prepared : null, pending: full ? Math.max(0, r.ordered - prepared) : null, flag: full && !!pr && pr.at_total !== r.ordered, was: pr ? pr.at_total : 0, showPrep: full };
+    }).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   }
   function stat(p) {
     const ls = act(p.id); let ordered = 0, delivered = 0; ls.forEach(l => { ordered += l.qty; delivered += delq(l.id); });
@@ -286,9 +363,10 @@
       <div class="row between"><div class="muted">${T('homeCountNote')}</div><button class="btn" data-act="openProdSum">${T('openProdSum')}</button></div>${bySchool}`;
   }
   function checksBlock() {
+    const narrow = fPeriods().some(p => !reportCoversPeriod(p.id));
     const checks = periodStats().map(({ p, pre, x }) => { const a = x.ordered, b = prodRows(p.id).reduce((q, r) => q + r.ordered, 0), c = D().groups.filter(g => g.period_id === p.id).reduce((q, g) => q + act(p.id).filter(l => l.group_id === g.id).reduce((z, l) => z + l.qty, 0), 0), d = x.delivered + x.pending, ok = a === b && b === c && c === d, waiting = a === 0 && pre > 0;
       return `<tr><td>${esc(pname(p))}</td><td class="num">${a}</td><td class="num">${b}</td><td class="num">${c}</td><td class="num">${d}</td><td><b style="color:${waiting ? '#8A5A00' : ok ? '#2E6B4A' : '#B3261E'}">${waiting ? T('preOnly') : ok ? T('okTxt') : T('badTxt')}</b></td></tr>`; }).join('');
-    return `<div class="card scroll" id="checks"><h3>${T('checks')}</h3><div class="muted" style="margin-bottom:10px">${T('checksNote')}</div><table><thead><tr><th>${T('orderPeriod')}</th><th class="num">${T('cOrders')}</th><th class="num">${T('cProd')}</th><th class="num">${T('cPack')}</th><th class="num">${T('cDel')}</th><th></th></tr></thead><tbody>${checks}</tbody></table></div>`;
+    return `<div class="card scroll" id="checks"><h3>${T('checks')}</h3><div class="muted" style="margin-bottom:10px">${T('checksNote')}</div>${narrow ? `<div class="muted" style="margin-bottom:10px">${T('checksFull')}</div>` : ''}<table><thead><tr><th>${T('orderPeriod')}</th><th class="num">${T('cOrders')}</th><th class="num">${T('cProd')}</th><th class="num">${T('cPack')}</th><th class="num">${T('cDel')}</th><th></th></tr></thead><tbody>${checks}</tbody></table></div>`;
   }
   function periodLinks(id) {
     const groupIds = {};
@@ -445,15 +523,16 @@
       <h3>${T('history')}</h3><table><thead><tr><th>${T('registeredAt')}</th><th>${T('by')}</th><th>${T('action')}</th><th>${T('detail')}</th></tr></thead><tbody>${D().hist.filter(h => h.order_id === o.id).sort((a, b) => a.at.localeCompare(b.at)).map(h => `<tr><td>${fdt(h.at)}</td><td>${esc(h.by_email || '')}</td><td>${T('a_' + h.action)}</td><td>${esc(h.detail)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function vProduction() {
-    return fPeriods().map(p => {
-      const rows = prodRows(p.id), ds = {}; rows.forEach(r => (ds[r.design] = ds[r.design] || []).push(r));
+    const narrowed = fPeriods().some(p => !reportCoversPeriod(p.id));
+    return (narrowed ? `<div class="warn">${T('prepFiltered')}</div>` : '') + fPeriods().map(p => {
+      const rows = prodRows(p.id, null, true), ds = {}; rows.forEach(r => (ds[r.design] = ds[r.design] || []).push(r));
       const blocks = Object.keys(ds).map(d => `<div class="scroll"><div style="font-weight:700;color:var(--terracotta);margin:6px 0">${T('design')}: ${esc(d)} · ${ds[d].reduce((a, r) => a + r.ordered, 0)} ${T('pcs')}</div>
-        <table><thead><tr><th></th><th>${T('product')}</th><th>${T('color')}</th><th>${T('size')}</th><th class="num">${T('ordered2')}</th><th class="num">${T('prepared')}</th><th class="num">${T('pendingShort')}</th><th>${T('setPrepared')}</th><th></th></tr></thead><tbody>
-        ${ds[d].map(r => `<tr><td style="width:60px">${r.photo ? `<img class="thumb" src="${esc(r.photo)}" alt=""/>` : ''}</td><td>${esc(dsc(r))}</td><td>${esc(loc(r.color_name))}</td><td>${esc(szl(r))}</td><td class="num">${r.ordered}</td><td class="num">${r.prepared}</td><td class="num">${r.pending}</td>
-        <td><div class="row" style="gap:6px"><input class="sm" data-m="pq" data-k="${esc(p.id + '#' + r.key)}" value="${esc(A.pq[p.id + '#' + r.key] !== undefined ? A.pq[p.id + '#' + r.key] : r.prepared)}" inputmode="numeric"/><button class="lk" data-act="savePrep" data-p="${p.id}" data-key="${esc(r.key)}">${T('save')}</button><button class="lk" style="color:var(--deep-blue)" data-act="allPrep" data-p="${p.id}" data-key="${esc(r.key)}" data-n="${r.ordered}">${T('allPrepared')}</button></div></td>
+        <table><thead><tr><th></th><th>${T('product')}</th><th>${T('color')}</th><th>${T('size')}</th><th class="num">${T('ordered2')}</th><th class="num">${T('prepared')}</th><th class="num">${T('pendingShort')}</th>${rows.some(r => r.showPrep) ? `<th>${T('setPrepared')}</th>` : ''}<th></th></tr></thead><tbody>
+        ${ds[d].map(r => `<tr><td style="width:60px">${r.photo ? `<img class="thumb" src="${esc(r.photo)}" alt=""/>` : ''}</td><td>${esc(dsc(r))}</td><td>${esc(loc(r.color_name))}</td><td>${esc(szl(r))}</td><td class="num">${r.ordered}</td><td class="num">${r.showPrep ? r.prepared : '—'}</td><td class="num">${r.showPrep ? r.pending : '—'}</td>
+        ${r.showPrep ? `<td><div class="row" style="gap:6px"><input class="sm" data-m="pq" data-k="${esc(p.id + '#' + r.key)}" value="${esc(A.pq[p.id + '#' + r.key] !== undefined ? A.pq[p.id + '#' + r.key] : r.prepared)}" inputmode="numeric"/><button type="button" class="lk" data-act="savePrep" data-p="${p.id}" data-key="${esc(r.key)}">${T('save')}</button><button type="button" class="lk" style="color:var(--deep-blue)" data-act="allPrep" data-p="${p.id}" data-key="${esc(r.key)}" data-n="${r.ordered}">${T('allPrepared')}</button></div></td>` : ''}
         <td>${r.flag ? `<div class="err">${T('flagTxt').replace('{a}', r.was).replace('{b}', r.ordered)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('');
       const pre = pieceQty(p.id, 'preorder');
-      const empty = pre ? `<div class="col"><div class="warn">${T('prodEmptyPre').replace('{n}', pre)}</div><div class="row"><button class="btn sm" data-act="openProdSum">${T('openProdSum')}</button></div></div>` : `<div class="muted">${T('noItems')}</div>`;
+      const empty = !reportCoversPeriod(p.id) ? `<div class="muted">${T('noItems')}</div>` : pre ? `<div class="col"><div class="warn">${T('prodEmptyPre').replace('{n}', pre)}</div><div class="row"><button class="btn sm" data-act="openProdSum">${T('openProdSum')}</button></div></div>` : `<div class="muted">${T('noItems')}</div>`;
       return `<div class="card col"><div><div class="eyebrow">${esc(D().sch[p.school_id].name)}</div><h2>${rng(p)}</h2></div>${blocks || empty}</div>`;
     }).join('') + `<div class="muted">${T('prodNote')}</div>`;
   }
@@ -462,11 +541,12 @@
       const packs = D().groups.filter(g => g.period_id === p.id).map(g => { const gl2 = ls.filter(l => l.group_id === g.id); if (!gl2.length) return ''; const key = p.id + '|' + g.id, open = A.delSel === key;
         let q = 0, d = 0; gl2.forEach(l => { q += l.qty; d += delq(l.id); }); const sk = d === 0 ? 'none' : d >= q ? 'done' : 'partial';
         const hist = D().deliveries.filter(x => x.period_id === p.id && x.group_id === g.id).map(x => { const n = D().dlines.filter(z => z.delivery_id === x.id).reduce((a, z) => a + z.qty, 0); return `<div class="muted">${fd(x.delivered_on)} · ${esc(x.received_by)} · ${n} ${T('pcs')}${x.notes ? ' · ' + esc(x.notes) : ''}</div>`; }).join('');
-        return `<div class="card col"><div class="row between"><div><h3 style="color:var(--terracotta)">${esc(T('teacher'))}: ${esc(g.teacher || '—')}</h3><div class="muted">${esc([g.grade, g.room ? T('room') + ' ' + g.room : ''].filter(Boolean).join(' · '))}</div><div class="muted">${T('ordered2')} ${q} · ${T('delivered2')} ${d} · ${T('pendingShort')} ${q - d}</div></div><div class="row">${badge(sk)}<button class="btn sec sm" data-act="toggleDel" data-key="${key}" ${q - d === 0 ? 'disabled' : ''}>${open ? T('closeDelivery') : T('openDelivery')}</button></div></div>
-        ${open ? `<div class="grid" style="background:var(--paper);padding:14px;border-radius:12px"><label>${T('date')}<input type="date" data-k="dl_date" value="${esc(A.f.dl_date || todayLA())}"/></label><label>${T('receivedBy')}<input data-k="dl_by" value="${esc(A.f.dl_by)}"/></label><label>${T('notes')}<input data-k="dl_notes" value="${esc(A.f.dl_notes)}"/></label></div>` : ''}
+        return `<div class="card col" data-del-card="${esc(key)}"><div class="row between"><div><h3 style="color:var(--terracotta)">${esc(T('teacher'))}: ${esc(g.teacher || '—')}</h3><div class="muted">${esc([g.grade, g.room ? T('room') + ' ' + g.room : ''].filter(Boolean).join(' · '))}</div><div class="muted">${T('ordered2')} ${q} · ${T('delivered2')} ${d} · ${T('pendingShort')} ${q - d}</div></div><div class="row">${badge(sk)}<button type="button" class="btn sec sm" data-act="toggleDel" data-key="${key}" ${q - d === 0 ? 'disabled' : ''}>${open ? T('closeDelivery') : T('openDelivery')}</button></div></div>
+        ${open ? `<div class="grid" style="background:var(--paper);padding:14px;border-radius:12px"><label>${T('date')}<input type="date" data-k="dl_date" value="${esc(A.f.dl_date || todayLA())}"/></label><label>${T('receivedBy')}<input data-k="dl_by" value="${esc(A.f.dl_by)}" aria-required="true"/></label><label>${T('notes')}<input data-k="dl_notes" value="${esc(A.f.dl_notes)}"/></label></div>` : ''}
         <div class="scroll"><table><thead><tr><th>${T('product')}</th><th>${T('color')}</th><th>${T('size')}</th><th class="num">${T('ordered2')}</th><th class="num">${T('delivered2')}</th><th class="num">${T('pendingShort')}</th>${open ? `<th>${T('deliverNow')}</th>` : ''}</tr></thead><tbody>
         ${gl2.map(l => `<tr><td>${esc(dsc(l))}<div>${T('studentName')}: <b>${esc(pupil(l))}</b></div><div class="muted">${l.personalization ? '“' + esc(l.personalization) + '”' : ''}</div></td><td>${esc(loc(l.color_name))}</td><td>${esc(szl(l))}</td><td class="num">${l.qty}</td><td class="num">${delq(l.id)}</td><td class="num">${l.qty - delq(l.id)}</td>${open ? `<td><input class="sm" data-m="dq" data-k="${l.id}" value="${esc(A.dq[l.id] || '')}" inputmode="numeric"/></td>` : ''}</tr>`).join('')}</tbody></table></div>
-        ${open ? `<div class="row"><button class="btn" data-act="regDelivery" data-p="${p.id}" data-g="${g.id}">${T('registerDelivery')}</button></div>` : ''}${hist ? `<div><b style="font-size:13px">${T('deliveryHistory')}</b>${hist}</div>` : ''}</div>`; }).join('');
+        ${open && A.delErr && A.delErr.key === key ? `<div class="del-error" id="del-error" role="alert">${esc(A.delErr.msg)}</div>` : ''}
+        ${open ? `<div class="row"><button type="button" class="btn" data-act="regDelivery" data-p="${p.id}" data-g="${g.id}">${T('registerDelivery')}</button></div>` : ''}${hist ? `<div><b style="font-size:13px">${T('deliveryHistory')}</b>${hist}</div>` : ''}</div>`; }).join('');
       return `<div class="col"><div><div class="eyebrow">${esc(D().sch[p.school_id].name)}</div><h2>${rng(p)}</h2></div>${packs}</div>`; }).join('');
   }
 
@@ -479,19 +559,20 @@
     ps.forEach(p => {
       const s = D().sch[p.school_id], gsel = rg === 'all' ? null : D().grp[rg], schoolLogo = logoSrc(s.logo_path);
       const head = (title, g) => `<div class="${A.rType === 'prodsum' ? 'sheet prodsum' : 'sheet'}"><div class="row between" style="align-items:flex-start;border-bottom:2px solid var(--deep-blue);padding-bottom:12px;margin-bottom:14px"><div><h1>${title}</h1><div style="font-size:15px;font-weight:700;margin-top:4px">${esc(s.name)} · ${rng(p, rl)}</div>${g ? `<div style="font-size:15px;margin-top:2px"><b>${R('teacher')}:</b> ${esc(g.teacher || '—')}</div><div style="font-size:13px">${esc([g.grade, g.room ? R('room') + ' ' + g.room : ''].filter(Boolean).join(' · '))}</div>` : ''}</div><div class="row" style="gap:14px">${schoolLogo ? `<img src="${esc(schoolLogo)}" alt="" style="height:64px;width:auto"/>` : ''}<img src="assets/logo-color.svg" alt="" style="height:52px;width:auto"/></div></div>
-        <div style="font-size:12px;color:#555;margin-bottom:14px">${R('filters')}: ${R('school')}: ${esc(s.name)} · ${R('orderPeriod')}: ${rng(p, rl)} · ${R('teacher')}: ${gsel ? esc(gsel.teacher) : R('fAll')} · ${R('generated')}: ${now.toLocaleString(rl === 'es' ? 'es-US' : 'en-US')} · ID: <b>RPT-${code}-${p.id.slice(0, 4).toUpperCase()}${g ? '-' + g.id.slice(0, 4).toUpperCase() : ''}-${ymd}</b></div>`;
+        <div style="font-size:12px;color:#555;margin-bottom:14px">${R('filters')}: ${R('school')}: ${esc(s.name)} · ${R('orderPeriod')}: ${rng(p, rl)} · ${R('dateRange')}: ${esc(rangeLabel(rl, p))} · ${R('teacher')}: ${gsel ? esc(gsel.teacher) : R('fAll')} · ${R('orderNo')}: ${esc(orderLabel(rl))} · ${R('generated')}: ${now.toLocaleString(rl === 'es' ? 'es-US' : 'en-US')} · ID: <b>RPT-${code}-${p.id.slice(0, 4).toUpperCase()}${g ? '-' + g.id.slice(0, 4).toUpperCase() : ''}-${ymd}</b></div>`;
       const gs = D().groups.filter(g => g.period_id === p.id && (rg === 'all' || g.id === rg));
-      if (A.rType === 'prodsum') { out.push(prodSummarySheet(p, s, rg, gsel, rl, R, head)); } else if (A.rType === 'preorders') { const ls = D().lines.filter(l => l.period_id === p.id && (rg === 'all' || l.group_id === rg) && D().ord[l.order_id].status !== 'cancelled'); out.push(head(R('r_preorders'), gsel) + `<table><thead><tr><th># / ${R('status')}</th><th>${R('registeredBy')}</th><th>${R('teacher')}</th><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th>${R('qty')}</th><th>${R('pers')}</th></tr></thead><tbody>${ls.map(l => { const o=D().ord[l.order_id]; const teacher = D().grp[l.group_id] ? D().grp[l.group_id].teacher : '—'; return rowT(l, `<td>${esc(o.number)}<div>${R(o.status === 'preorder' ? 'stPreorder' : 'stActive')}</div></td><td>${esc(o.registrant_name)}</td><td>${esc(teacher || '—')}</td><td><b>${esc(pupil(l))}</b></td>`) + `<td>${l.qty}</td><td>${esc(l.personalization)}</td></tr>`; }).join('')}</tbody></table></div>`); } else if (A.rType === 'production') {
-        const rows = prodRows(p.id, rg).filter(r => r.ordered > 0), ds = {}; rows.forEach(r => (ds[r.design] = ds[r.design] || []).push(r));
-        out.push(head(R('r_production'), null) + (rg !== 'all' ? `<p>${R('groupProgressNote')}</p>` : '') + Object.keys(ds).map(d => `<div style="margin-bottom:14px"><div style="font-weight:700;margin-bottom:4px">${R('design')}: ${esc(d)}</div><table><thead><tr><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th class="num">${R('ordered2')}</th><th class="num">${R('prepared')}</th><th class="num">${R('pendingShort')}</th></tr></thead><tbody>
-          ${ds[d].map(r => rowT(r) + `<td class="num">${r.ordered}</td><td class="num">${rg === 'all' ? r.prepared : '—'}</td><td class="num">${rg === 'all' ? r.pending : '—'}</td></tr>`).join('')}<tr><td colspan="3"><b>${R('subtotal')}</b></td><td class="num"><b>${ds[d].reduce((a, r) => a + r.ordered, 0)}</b></td><td class="num"><b>${rg === 'all' ? ds[d].reduce((a, r) => a + r.prepared, 0) : '—'}</b></td><td class="num"><b>${rg === 'all' ? ds[d].reduce((a, r) => a + r.pending, 0) : '—'}</b></td></tr></tbody></table></div>`).join('') + `<div style="font-weight:800;font-size:16px">${R('total')}: ${rows.reduce((a, r) => a + r.ordered, 0)}</div></div>`);
+      if (A.rType === 'prodsum') { out.push(prodSummarySheet(p, s, rg, gsel, rl, R, head)); } else if (A.rType === 'preorders') { const ls = D().lines.filter(l => l.period_id === p.id && (rg === 'all' || l.group_id === rg) && D().ord[l.order_id] && D().ord[l.order_id].status !== 'cancelled' && reportOrderOk(D().ord[l.order_id])); out.push(head(R('r_preorders'), gsel) + `<table><thead><tr><th># / ${R('status')}</th><th>${R('registeredBy')}</th><th>${R('teacher')}</th><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th>${R('qty')}</th><th>${R('pers')}</th></tr></thead><tbody>${ls.map(l => { const o=D().ord[l.order_id]; const teacher = D().grp[l.group_id] ? D().grp[l.group_id].teacher : '—'; return rowT(l, `<td>${esc(o.number)}<div>${R(o.status === 'preorder' ? 'stPreorder' : 'stActive')}</div></td><td>${esc(o.registrant_name)}</td><td>${esc(teacher || '—')}</td><td><b>${esc(pupil(l))}</b></td>`) + `<td>${l.qty}</td><td>${esc(l.personalization)}</td></tr>`; }).join('')}</tbody></table></div>`); } else if (A.rType === 'production') {
+        const rows = prodRows(p.id, rg, true).filter(r => r.ordered > 0), ds = {}; rows.forEach(r => (ds[r.design] = ds[r.design] || []).push(r));
+        const showPrep = rg === 'all' && rows.every(r => r.showPrep);
+        out.push(head(R('r_production'), null) + (rg !== 'all' ? `<p>${R('groupProgressNote')}</p>` : '') + (!reportCoversPeriod(p.id) ? `<p>${R('prepFiltered')}</p>` : '') + Object.keys(ds).map(d => `<div style="margin-bottom:14px"><div style="font-weight:700;margin-bottom:4px">${R('design')}: ${esc(d)}</div><table><thead><tr><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th class="num">${R('ordered2')}</th><th class="num">${R('prepared')}</th><th class="num">${R('pendingShort')}</th></tr></thead><tbody>
+          ${ds[d].map(r => rowT(r) + `<td class="num">${r.ordered}</td><td class="num">${showPrep ? r.prepared : '—'}</td><td class="num">${showPrep ? r.pending : '—'}</td></tr>`).join('')}<tr><td colspan="3"><b>${R('subtotal')}</b></td><td class="num"><b>${ds[d].reduce((a, r) => a + r.ordered, 0)}</b></td><td class="num"><b>${showPrep ? ds[d].reduce((a, r) => a + r.prepared, 0) : '—'}</b></td><td class="num"><b>${showPrep ? ds[d].reduce((a, r) => a + r.pending, 0) : '—'}</b></td></tr></tbody></table></div>`).join('') + `<div style="font-weight:800;font-size:16px">${R('total')}: ${rows.reduce((a, r) => a + r.ordered, 0)}</div></div>`);
       } else if (A.rType === 'prep') {
-        gs.forEach(g => { const ls = act(p.id).filter(l => l.group_id === g.id); if (!ls.length) return;
+        gs.forEach(g => { const ls = act(p.id).filter(l => l.group_id === g.id && reportLineOk(l)); if (!ls.length) return;
           out.push(head(R('r_prep'), g) + `<table><thead><tr><th style="width:30px"></th><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th class="num">${R('qty')}</th><th>${R('pers')}</th></tr></thead><tbody>${ls.map(l => rowT(l, `<td><span class="box"></span></td><td><b>${esc(pupil(l))}</b></td>`) + `<td class="num">${l.qty}</td><td>${l.personalization ? '“' + esc(l.personalization) + '”' : ''}</td></tr>`).join('')}</tbody></table><div style="font-weight:800;font-size:16px;margin-top:12px">${R('packTotal')}: ${ls.reduce((a, l) => a + l.qty, 0)}</div><div style="font-size:12px;color:#555;margin-top:10px">${R('paperNote')}</div></div>`); });
       } else if (A.rType === 'delivery') {
         out.push(...deliverySheets(p, s, rg, rl, R));
       } else {
-        const rows = []; gs.forEach(g => act(p.id).filter(l => l.group_id === g.id && l.personalization).forEach(l => rows.push({ g, l })));
+        const rows = []; gs.forEach(g => act(p.id).filter(l => l.group_id === g.id && l.personalization && reportLineOk(l)).forEach(l => rows.push({ g, l })));
         out.push(head(R('r_individual'), gsel) + (rows.length ? `<table><thead><tr><th>${R('teacher')}</th><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th>${R('exactText')}</th></tr></thead><tbody>${rows.map(({ g, l }) => rowT(l, `<td>${esc(g.teacher || '—')}</td><td><b>${esc(pupil(l))}</b></td>`) + `<td><b>“${esc(l.personalization)}”</b></td></tr>`).join('')}</tbody></table>` : `<div>${R('noInd')}</div>`) + '</div>');
       }
     });
@@ -520,6 +601,7 @@
         if (l.period_id !== p.id || l.group_id !== g.id) return false;
         const o = D().ord[l.order_id];
         if (!o || o.status === 'cancelled' || (o.status !== 'active' && o.status !== 'preorder')) return false;
+        if (!reportOrderOk(o)) return false;
         return includePre || o.status === 'active';
       });
       if (!raw.length) return;
@@ -536,7 +618,7 @@
       const rows = Array.from(map.values()).sort((a, b) => (a.student || '').localeCompare(b.student || '', rl === 'es' ? 'es' : 'en') || a.name.localeCompare(b.name, rl === 'es' ? 'es' : 'en') || sizeRank(a.age, a.size) - sizeRank(b.age, b.size) || a.color.localeCompare(b.color, rl === 'es' ? 'es' : 'en') || a.pers.localeCompare(b.pers, rl === 'es' ? 'es' : 'en'));
       const total = rows.reduce((n, r) => n + r.qty, 0);
       const place = [g.grade, g.room ? R('room') + ' ' + g.room : ''].filter(Boolean).join(' · ');
-      out.push(`<div class="sheet pack" data-teacher="${esc(g.teacher)}"><div class="row between" style="align-items:flex-start;border-bottom:2px solid var(--deep-blue);padding-bottom:12px;margin-bottom:14px"><div><div class="eyebrow">${esc(s.name)}</div><h1>${R('r_delivery')}</h1><h2>${esc(R('teacher'))}: ${esc(g.teacher || '—')}</h2>${place ? `<div style="font-size:14px">${esc(place)}</div>` : ''}<div style="font-size:14px">${rng(p, rl)}</div></div><div class="row" style="gap:14px">${logo ? `<img src="${esc(logo)}" alt="" style="height:64px;width:auto"/>` : ''}<img src="assets/logo-color.svg" alt="" style="height:52px;width:auto"/></div></div><p style="font-size:13px;margin:0 0 12px">${esc(note)}</p><table><thead><tr><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th class="num">${R('qty')}</th><th>${R('pers')}</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.student || '—')}</b></td><td><b>${esc(r.name)}</b>${r.code ? `<div>${esc(r.code)}</div>` : ''}</td><td>${esc(r.color)}</td><td>${esc(szl(r, rl))}</td><td class="num">${r.qty}</td><td>${r.pers ? '“' + esc(r.pers) + '”' : ''}</td></tr>`).join('')}</tbody></table><div style="font-weight:800;font-size:16px;margin-top:12px">${R('packTotal')}: ${total}</div></div>`);
+      out.push(`<div class="sheet pack" data-teacher="${esc(g.teacher)}"><div class="row between" style="align-items:flex-start;border-bottom:2px solid var(--deep-blue);padding-bottom:12px;margin-bottom:14px"><div><div class="eyebrow">${esc(s.name)}</div><h1>${R('r_delivery')}</h1><h2>${esc(R('teacher'))}: ${esc(g.teacher || '—')}</h2>${place ? `<div style="font-size:14px">${esc(place)}</div>` : ''}<div style="font-size:14px">${rng(p, rl)}</div><div style="font-size:13px;margin-top:4px">${esc(R('dateRange'))}: ${esc(rangeLabel(rl, p))} · ${esc(R('orderNo'))}: ${esc(orderLabel(rl))}</div></div><div class="row" style="gap:14px">${logo ? `<img src="${esc(logo)}" alt="" style="height:64px;width:auto"/>` : ''}<img src="assets/logo-color.svg" alt="" style="height:52px;width:auto"/></div></div><p style="font-size:13px;margin:0 0 12px">${esc(note)}</p><table><thead><tr><th>${R('studentName')}</th><th>${R('product')}</th><th>${R('color')}</th><th>${R('size')}</th><th class="num">${R('qty')}</th><th>${R('pers')}</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.student || '—')}</b></td><td><b>${esc(r.name)}</b>${r.code ? `<div>${esc(r.code)}</div>` : ''}</td><td>${esc(r.color)}</td><td>${esc(szl(r, rl))}</td><td class="num">${r.qty}</td><td>${r.pers ? '“' + esc(r.pers) + '”' : ''}</td></tr>`).join('')}</tbody></table><div style="font-weight:800;font-size:16px;margin-top:12px">${R('packTotal')}: ${total}</div></div>`);
     });
     return out;
   }
@@ -550,6 +632,7 @@
       if (l.period_id !== p.id) return false;
       const o = D().ord[l.order_id];
       if (!o || !JKProd.statusOk(o.status, A.rStatus || 'all')) return false;
+      if (!reportOrderOk(o)) return false;
       if (groupId && groupId !== 'all' && l.group_id !== groupId) return false;
       return true;
     }).map(l => {
@@ -596,6 +679,8 @@
       push([R('r_prodsum')]);
       push([R('school'), s.name]);
       push([R('orderPeriod'), rng(p, rl)]);
+      push([R('dateRange'), rangeLabel(rl, p)]);
+      push([R('orderNo'), orderLabel(rl)]);
       push([R('prodStatus'), prodStatusLabel(R)]);
       push([R('teacher'), gsel ? gsel.teacher : R('fAll')]);
       push([R('byGroup'), A.rByGroup ? 'yes' : 'no']);
@@ -625,16 +710,26 @@
     return lines.join('\r\n');
   }
   function vReports() {
+    if (A.rOrder && A.rOrder !== 'all' && !selectedOrder()) A.rOrder = 'all';
     const ps = fPeriods(), gopts = [{ v: 'all', l: T('fAll') }, ...(ps.length === 1 ? D().groups.filter(g => g.period_id === ps[0].id).map(g => ({ v: g.id, l: gl(g) })) : [])];
+    const bounds = visibleBounds();
     const preparing = A.rType === 'prepare';
+    const outside = selectedOrder() && datesActive() && !dayInRange(laDay(selectedOrder().created_at)) && !dayInRange(confirmedDay(selectedOrder().id));
+    const quick = (v, k) => `<button type="button" class="btn sm ${A.rQuick === v || (v === 'period' && !datesActive()) ? '' : 'sec'}" data-act="setReportRange" data-v="${v}">${T(k)}</button>`;
     const extra = A.more.report ? `<div class="grid"><label>${T('reportLang')}<select data-s="rLang" data-re>${opts([{ v: 'es', l: 'Español' }, { v: 'en', l: 'English' }], A.rLang)}</select></label>
       <label>${T('paper')}<select data-s="rPaper" data-re>${opts([{ v: 'letter', l: T('letterOpt') }, { v: 'a4', l: 'A4' }], A.rPaper)}</select></label>
       ${A.rType === 'prodsum' ? `<label>${T('prodStatus')}<select data-s="rStatus" data-re>${opts([{ v: 'all', l: T('sumAll') }, { v: 'preorder', l: T('sumPreorder') }, { v: 'active', l: T('sumActive') }], A.rStatus || 'all')}</select></label>
       <label style="flex-direction:row;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-s="rByGroup" data-re ${A.rByGroup ? 'checked' : ''}/> <span>${T('byGroup')}</span></label>` : ''}</div>` : '';
     const packBar = `<div class="row" id="pack-bar"><button type="button" class="btn ${A.packPre === false ? 'sec' : ''}" data-act="setPack" data-v="pre">${T('packInclude')}</button><button type="button" class="btn ${A.packPre === false ? '' : 'sec'}" data-act="setPack" data-v="confirmed">${T('packOnly')}</button><button class="btn" data-act="print" id="pack-print">${T('printPdf')}</button></div>`;
     const tools = A.rType === 'delivery' ? packBar : preparing ? `<p class="muted" style="margin:0">${T('prepareHint')}</p>` : `<div class="row"><button class="btn" data-act="print">${T('print')}</button>${A.rType === 'prodsum' ? `<button type="button" class="lk" data-act="csvProd">${T('downloadCsv')}</button>` : ''}<span class="muted">${A.rType === 'prodsum' ? T('prodSumPrint') : T('printNote')}</span></div>`;
-    return `<div class="no-print card col"><div class="row"><button class="btn" data-act="openPack">${T('r_delivery')}</button></div><div class="grid"><label>${T('reportType')}<select data-s="rType" data-re>${opts(['prodsum', 'delivery', 'prepare', 'preorders', 'prep', 'individual', 'production'].map(k => ({ v: k, l: T('r_' + k) })), A.rType)}</select></label>
-      <label>${T('teacher')}<select data-s="rGroup" data-re>${opts(gopts, A.rGroup)}</select></label></div>
+    return `<div class="no-print card col"><div class="row"><button type="button" class="btn" data-act="openPack">${T('r_delivery')}</button></div><div class="grid"><label>${T('reportType')}<select data-s="rType" data-re>${opts(['prodsum', 'delivery', 'prepare', 'preorders', 'prep', 'individual', 'production'].map(k => ({ v: k, l: T('r_' + k) })), A.rType)}</select></label>
+      <label>${T('teacher')}<select data-s="rGroup" data-re>${opts(gopts, A.rGroup)}</select></label>
+      <label>${T('fromDate')}<input type="date" data-s="rFrom" data-re value="${esc(A.rFrom || bounds.open)}"/></label>
+      <label>${T('toDate')}<input type="date" data-s="rTo" data-re value="${esc(A.rTo || bounds.close)}"/></label>
+      <label>${T('orderNo')}<select data-s="rOrder" data-re>${opts(reportOrderOpts(), A.rOrder || 'all')}</select></label></div>
+      <div class="row" id="report-range">${quick('period', 'wholePeriod')}${quick('today', 'rangeToday')}${quick('since', 'sinceReport')}</div>
+      <p class="muted" style="margin:0">${T('dateFilterNote')}</p>
+      ${A.rRangeNote ? `<div class="err" role="alert">${esc(T(A.rRangeNote))}</div>` : ''}${outside ? `<div class="warn" role="status">${T('orderOutside')}</div>` : ''}
       <button type="button" class="lk" data-act="toggleMore" data-more="report">${A.more.report ? T('lessOpts') : T('moreOpts')}</button>${extra}
       ${A.rType === 'prodsum' ? `<p class="muted" style="margin:0">${T('reportLand')}</p>` : ''}${A.rType === 'production' ? `<p class="warn" style="margin:0">${T('prepOnly')}</p>` : ''}
       ${tools}</div>${preparing ? vProduction() : sheets()}<div class="no-print">${checksBlock()}</div>`;
@@ -701,8 +796,20 @@
     openPending: () => { A.view = 'orders'; A.f.o_status = 'preorder'; A.orderSel = null; render(); const el = document.getElementById('order-list'); if (el) el.scrollIntoView({ block: 'start' }); },
     toggleMore: el => { A.more[el.dataset.more] = !A.more[el.dataset.more]; render(); },
     setOrderFilter: el => { A.f.o_status = el.dataset.v; A.orderSel = null; render(); const box = document.getElementById('order-list'); if (box) box.scrollIntoView({ block: 'start' }); },
-    reload: () => loadAll(), print: () => window.print(),
+    reload: () => loadAll(), print: () => { rememberReport(); window.print(); },
+    setReportRange: el => {
+      const v = el.dataset.v;
+      A.rRangeNote = '';
+      if (v === 'today') { A.rFrom = todayLA(); A.rTo = todayLA(); A.rQuick = 'today'; }
+      else if (v === 'since') {
+        const last = readLastReport();
+        if (!last) { A.rRangeNote = 'noLastReport'; return render(); }
+        A.rFrom = laDay(last); A.rTo = todayLA(); A.rQuick = 'since';
+      } else { A.rFrom = ''; A.rTo = ''; A.rQuick = ''; }
+      render();
+    },
     csvProd: () => {
+      rememberReport();
       const blob = new Blob(['\uFEFF' + prodCsv()], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -867,12 +974,35 @@
     savePrep: async el => { const k = el.dataset.p + '#' + el.dataset.key, row = prodRows(el.dataset.p).find(r => r.key === el.dataset.key), v = A.pq[k] !== undefined ? A.pq[k] : row.prepared; if (!/^\d+$/.test(String(v))) return toast(T('msgProd'));
       const r = await rpc('admin_set_prepared', { p_period: el.dataset.p, p_key: el.dataset.key, p_qty: Number(v) }); delete A.pq[k]; await loadAll(); if (!r.error) toast(T('msgSaved')); },
     allPrep: async el => { const r = await rpc('admin_set_prepared', { p_period: el.dataset.p, p_key: el.dataset.key, p_qty: Number(el.dataset.n) }); delete A.pq[el.dataset.p + '#' + el.dataset.key]; await loadAll(); if (!r.error) toast(T('msgSaved')); },
-    toggleDel: el => { A.delSel = A.delSel === el.dataset.key ? null : el.dataset.key; A.dq = {}; render(); },
-    regDelivery: async el => { const ls = act(el.dataset.p).filter(l => l.group_id === el.dataset.g), out = []; let ok = true;
-      ls.forEach(l => { const raw = A.dq[l.id], q = raw === undefined || raw === '' ? 0 : Number(raw); if (!Number.isInteger(q) || q < 0 || q > l.qty - delq(l.id)) ok = false; else if (q > 0) out.push({ line_id: l.id, qty: q }); });
-      if (!ok || !out.length || !A.f.dl_by || !(A.f.dl_date || todayLA())) return toast(T('msgDelInvalid'));
-      const r = await rpc('admin_register_delivery', { p_period: el.dataset.p, p_group: el.dataset.g, p_date: A.f.dl_date || todayLA(), p_by: A.f.dl_by, p_notes: A.f.dl_notes || '', p_lines: out }); if (r.error) return;
-      A.delSel = null; A.dq = {}; A.f.dl_by = ''; A.f.dl_notes = ''; await loadAll(); toast(T('msgDelOk')); }
+    toggleDel: el => { A.delSel = A.delSel === el.dataset.key ? null : el.dataset.key; A.dq = {}; A.delErr = null; render(); },
+    regDelivery: async el => {
+      const card = el.closest('.card'), key = el.dataset.p + '|' + el.dataset.g;
+      const field = sel => card ? card.querySelector(sel) : null;
+      const ls = act(el.dataset.p).filter(l => l.group_id === el.dataset.g), out = [];
+      let bad = false;
+      ls.forEach(l => {
+        const input = field('[data-m="dq"][data-k="' + l.id + '"]');
+        const raw = (input ? input.value : (A.dq[l.id] == null ? '' : String(A.dq[l.id]))).trim();
+        A.dq[l.id] = raw;
+        const q = raw === '' ? 0 : Number(raw);
+        if (!Number.isInteger(q) || q < 0 || q > l.qty - delq(l.id)) bad = true;
+        else if (q > 0) out.push({ line_id: l.id, qty: q });
+      });
+      const byEl = field('[data-k="dl_by"]'), dateEl = field('[data-k="dl_date"]'), notesEl = field('[data-k="dl_notes"]');
+      if (byEl) A.f.dl_by = byEl.value;
+      if (dateEl) A.f.dl_date = dateEl.value;
+      if (notesEl) A.f.dl_notes = notesEl.value;
+      const by = (A.f.dl_by || '').trim(), date = A.f.dl_date || todayLA();
+      const fail = msg => { A.delErr = { key: key, msg: msg }; render(); const box = document.getElementById('del-error'); if (box) box.scrollIntoView({ block: 'center' }); };
+      if (!by) return fail(T('x_receiver_required'));
+      if (!date) return fail(T('x_date_required'));
+      if (bad) return fail(T('msgDelInvalid'));
+      if (!out.length) return fail(T('delNoQty'));
+      const r = await rpc('admin_register_delivery', { p_period: el.dataset.p, p_group: el.dataset.g, p_date: date, p_by: by, p_notes: A.f.dl_notes || '', p_lines: out });
+      if (r.error) return fail(errMsg(r.error));
+      A.delErr = null; A.delSel = null; A.dq = {}; A.f.dl_by = ''; A.f.dl_notes = '';
+      await loadAll(); toast(T('msgDelOk'));
+    }
   };
   root.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'SELECT' || el.type === 'checkbox') return; if (acts[el.dataset.act]) acts[el.dataset.act](el); });
   root.addEventListener('keydown', e => {
@@ -914,7 +1044,13 @@
     if (t.dataset.gc) { const [uid, k] = t.dataset.gc.split(':'); const c = A.g && A.g.colors.find(x => x.uid === uid); if (c) c[k] = t.value; return; }
     if (t.dataset.m) { A[t.dataset.m][t.dataset.k] = t.value; return; }
     if (t.dataset.k) { A.f[t.dataset.k] = t.value; if (fire && t.dataset.re !== undefined) render(); return; }
-    if (t.dataset.s) { A[t.dataset.s] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.clr) A[t.dataset.clr] = 'all'; if (fire) render(); }
+    if (t.dataset.s) {
+      A[t.dataset.s] = t.type === 'checkbox' ? t.checked : t.value;
+      if (t.dataset.s === 'rFrom' || t.dataset.s === 'rTo') { A.rQuick = ''; A.rRangeNote = ''; }
+      if (t.dataset.s === 'fSchool' || t.dataset.s === 'fPeriod') { A.rFrom = ''; A.rTo = ''; A.rQuick = ''; A.rRangeNote = ''; A.rOrder = 'all'; }
+      if (t.dataset.clr) A[t.dataset.clr] = 'all';
+      if (fire) render();
+    }
   }
   async function afterAuth(user) {
     A.user = user;

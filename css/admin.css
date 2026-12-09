@@ -75,6 +75,10 @@ body.admin .badge.blue{background:#274969;color:#fff}
 body.admin .badge.light{background:#C16D4B;color:#fff}
 body.admin .badge.red{background:#9A4A3C;color:#fff}
 body.admin .toast{background:#274969;border-radius:6px;box-shadow:none}
+body.admin .del-error{background:#F4E6E1;color:#9A4A3C;padding:12px 14px;border-radius:6px;font-weight:700}
+@media (max-width:800px){
+  body.admin .main{padding:20px 16px 40px}
+}
 body.admin .logo-mini{border-radius:6px;border-color:#E3DAD4}
 body.admin .logo-preview{border-radius:6px;border-color:#E3DAD4}
 body.admin .sheet{border:1px solid #E3DAD4;border-radius:0;box-shadow:none;background:#fff}
