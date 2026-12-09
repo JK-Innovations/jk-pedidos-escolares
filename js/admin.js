@@ -2,7 +2,7 @@
 (function () {
   const { T, esc, money, loc, fd, fdt, szl, dsc, logoSrc } = JK;
   const root = document.getElementById('app');
-  const A = { user: null, ok: false, msg: '', D: null, loading: false, view: 'schools', fSchool: 'all', fPeriod: 'all', orderSel: null, delSel: null, cfg: null, newFor: null, schoolForm: null, editProd: null,
+  const A = { user: null, ok: false, msg: '', D: null, loading: false, view: 'schools', fSchool: 'all', fPeriod: 'all', orderSel: null, delSel: null, cfg: null, editPeriod: null, newFor: null, schoolForm: null, editProd: null,
     toast: '', rType: 'prodsum', rGroup: 'all', rLang: JK.lang, rPaper: 'letter', rStatus: 'all', rByGroup: false, gate: '', recovery: false, showPass: false, sending: false, authReady: false, f: {}, pq: {}, eq: {}, dq: {}, pf: {}, zoom: '', more: {}, g: null };
   const sb = () => JK.sb();
   const recoveryFromHash = () => { const raw = (location.hash || '').replace(/^#/, ''); return !!raw && new URLSearchParams(raw).get('type') === 'recovery'; };
@@ -14,10 +14,14 @@
   const stl = p => T({ pending: 'stPending', open: 'stOpen', closed: 'stClosed' }[eff(p)]);
   const rng = (p, l) => fd(p.open_date, l) + ' – ' + fd(p.close_date, l);
   const opts = (arr, sel) => arr.map(o => `<option value="${esc(o.v)}" ${String(o.v) === String(sel) ? 'selected' : ''}>${esc(o.l)}</option>`).join('');
+  const modeOpts = sel => opts([{ v: 'coord', l: T('mCoord') }, { v: 'each', l: T('mEach') }, { v: 'mixed', l: T('mMixed') }], sel || 'mixed');
   const toast = m => { A.toast = m; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { A.toast = ''; render(); }, 6000); };
   const errMsg = e => {
     const m = (e && e.message) || String(e);
-    if (/schema cache|could not find the function|PGRST202/i.test(m)) return T('x_needSql');
+    if (/schema cache|could not find the function|PGRST202/i.test(m)) {
+      if (/admin_delete_period|admin_update_period/.test(m)) return T('x_needPeriodSql');
+      return T('x_needSql');
+    }
     const code = (m.match(/[a-z_]+$/) || [''])[0]; const k = 'x_' + code; return window.JK_DICT[k] ? T(k) : m;
   };
 
@@ -43,7 +47,20 @@
     } catch (e) { A.toast = errMsg(e); }
     A.loading = false; render();
   }
-  async function rpc(name, args) { const { data, error } = await sb().rpc(name, args); if (error) { toast(errMsg(error)); return { error }; } return { data }; }
+  async function rpc(name, args, quiet) { const { data, error } = await sb().rpc(name, args); if (error) { if (!quiet) toast(errMsg(error)); return { error }; } return { data }; }
+  // Fechas y modalidad. El slug (?p=) no se manda: admin_update_period no lo escribe.
+  // Si ese SQL todavía no está aplicado y la modalidad no cambia, las fechas siguen por admin_update_dates.
+  async function savePeriodSettings(id, open, close, mode) {
+    if (!open || !close || close < open) { toast(T('dateErr')); return { error: { message: 'dates' } }; }
+    if (!['coord', 'each', 'mixed'].includes(mode)) { toast(T('x_invalid_mode')); return { error: { message: 'invalid_mode' } }; }
+    const before = D().per[id];
+    const r = await rpc('admin_update_period', { p_period: id, p_open: open, p_close: close, p_mode: mode }, true);
+    if (!r.error) return r;
+    const missing = /schema cache|could not find the function|PGRST202/i.test((r.error && r.error.message) || '');
+    if (missing && before && (before.mode || 'mixed') === mode) return rpc('admin_update_dates', { p_period: id, p_open: open, p_close: close });
+    toast(errMsg(r.error));
+    return r;
+  }
 
   // ---- datos derivados ----
   const D = () => A.D;
@@ -273,6 +290,20 @@
       return `<tr><td>${esc(pname(p))}</td><td class="num">${a}</td><td class="num">${b}</td><td class="num">${c}</td><td class="num">${d}</td><td><b style="color:${waiting ? '#8A5A00' : ok ? '#2E6B4A' : '#B3261E'}">${waiting ? T('preOnly') : ok ? T('okTxt') : T('badTxt')}</b></td></tr>`; }).join('');
     return `<div class="card scroll" id="checks"><h3>${T('checks')}</h3><div class="muted" style="margin-bottom:10px">${T('checksNote')}</div><table><thead><tr><th>${T('orderPeriod')}</th><th class="num">${T('cOrders')}</th><th class="num">${T('cProd')}</th><th class="num">${T('cPack')}</th><th class="num">${T('cDel')}</th><th></th></tr></thead><tbody>${checks}</tbody></table></div>`;
   }
+  function periodLinks(id) {
+    const groupIds = {};
+    D().groups.forEach(g => { if (g.period_id === id) groupIds[g.id] = true; });
+    return {
+      orders: D().orders.some(o => o.period_id === id) || D().lines.some(l => l.period_id === id || groupIds[l.group_id]),
+      deliveries: D().deliveries.some(d => d.period_id === id || groupIds[d.group_id])
+    };
+  }
+  function periodActions(p) {
+    const link = periodLinks(p.id), editing = A.editPeriod === p.id, f = A.f;
+    const extra = link.orders ? `<div class="muted">${T('closeInstead')}</div>` : link.deliveries ? `<div class="muted">${T('closeInsteadDel')}</div>` : `<button type="button" class="lk" data-act="deletePeriod" data-id="${p.id}">${T('deletePeriod')}</button>`;
+    const editor = editing ? `<tr id="period-edit"><td colspan="5"><div class="stack col"><div class="grid"><label>${T('openFrom')}<input type="date" data-k="pe_open" value="${esc(f.pe_open || '')}"/></label><label>${T('openUntil')}<input type="date" data-k="pe_close" value="${esc(f.pe_close || '')}"/></label><label>${T('mode')}<select data-k="pe_mode">${modeOpts(f.pe_mode || p.mode)}</select></label></div><div class="muted">${T('slugStays')} ?p=${esc(p.slug)}</div><div class="row"><button type="button" class="btn sm" data-act="savePeriodEdit" data-id="${p.id}">${T('saveDates')}</button><button type="button" class="btn ghost" data-act="cancelEditPeriod">${T('cancel')}</button></div></div></td></tr>` : '';
+    return `<tr><td><b>${rng(p)}</b></td><td>${T(p.mode === 'mixed' ? 'mMixed' : p.mode === 'coord' ? 'mCoord' : 'mEach')}</td><td><div class="row" style="gap:8px"><select data-act="setStatus" data-id="${p.id}" style="width:200px">${opts([{ v: 'pending', l: T('stPending') }, { v: 'open', l: T('stOpen') }, { v: 'closed', l: T('stClosed') }], p.status)}</select><span class="muted">${stl(p)}</span></div></td><td><button type="button" class="lk" data-act="copyLink" data-id="${p.id}">${T('copyLink')}</button><div class="muted">?p=${esc(p.slug)}</div></td><td><div class="col" style="gap:4px"><div class="row" style="gap:4px 14px;flex-wrap:wrap"><button type="button" class="lk" data-act="cfg" data-id="${p.id}">${T('garmentsTeachers')}</button><button type="button" class="lk" data-act="editPeriod" data-id="${p.id}">${T('editPeriod')}</button>${link.orders || link.deliveries ? '' : extra}</div>${link.orders || link.deliveries ? extra : ''}</div></td></tr>${editor}`;
+  }
   function vSchools() {
     const sf = A.schoolForm, f = A.f;
     const fresh = sf === 'new' ? `<h3>${T('schoolDates')}</h3><div class="grid"><label>${T('openFrom')}<input type="date" data-k="sc_open" value="${esc(f.sc_open)}"/></label><label>${T('openUntil')}<input type="date" data-k="sc_close" value="${esc(f.sc_close)}"/></label></div>
@@ -299,9 +330,7 @@
         <label>${T('mode')}<select data-k="np_mode">${opts([{ v: 'coord', l: T('mCoord') }, { v: 'each', l: T('mEach') }, { v: 'mixed', l: T('mMixed') }], f.np_mode || 'mixed')}</select></label></div><div class="muted">${T('copyNote')}</div>
         <div class="row"><button class="btn" data-act="createPeriod" data-id="${s.id}">${T('create')}</button><button class="btn ghost" data-act="cancelNew">${T('cancel')}</button></div></div>` : '';
       return `<div class="card col"><div class="row between"><h2>${esc(s.name)}</h2><button class="btn sm" data-act="newPeriod" data-id="${s.id}">+ ${T('newPeriod')}</button></div>${nf}<div class="scroll"><table><thead><tr><th>${T('dates')}</th><th>${T('mode')}</th><th>${T('status')}</th><th>${T('publicLink')}</th><th></th></tr></thead><tbody>
-        ${D().periods.filter(p => p.school_id === s.id).map(p => `<tr><td><b>${rng(p)}</b></td><td>${T(p.mode === 'mixed' ? 'mMixed' : p.mode === 'coord' ? 'mCoord' : 'mEach')}</td>
-        <td><div class="row" style="gap:8px"><select data-act="setStatus" data-id="${p.id}" style="width:200px">${opts([{ v: 'pending', l: T('stPending') }, { v: 'open', l: T('stOpen') }, { v: 'closed', l: T('stClosed') }], p.status)}</select><span class="muted">${stl(p)}</span></div></td>
-        <td><button class="lk" data-act="copyLink" data-id="${p.id}">${T('copyLink')}</button><div class="muted">?p=${esc(p.slug)}</div></td><td><button type="button" class="lk" data-act="cfg" data-id="${p.id}">${T('garmentsTeachers')}</button></td></tr>`).join('')}</tbody></table></div></div>`;
+        ${D().periods.filter(p => p.school_id === s.id).map(periodActions).join('')}</tbody></table></div></div>`;
     }).join('');
     return schools + blocks + cfgPanel();
   }
@@ -331,8 +360,9 @@
       <div class="col" id="cfg-4">${head(4)}
         <div class="note col"><b>${T('validation')}</b>${v.e.length ? '' : `<div class="ok">${T('validOk')}</div>`}${v.e.map(t => `<div class="err">• ${esc(t)}</div>`).join('')}${v.w.map(t => `<div class="warn">• ${esc(t)}</div>`).join('')}</div>
         <label>${T('status')}<select data-act="setStatus" data-id="${p.id}" style="max-width:260px">${opts([{ v: 'pending', l: T('stPending') }, { v: 'open', l: T('stOpen') }, { v: 'closed', l: T('stClosed') }], p.status)}</select></label>
-        <div class="grid"><label>${T('openFrom')}<input type="date" data-k="ed_open" value="${esc(f.ed_open)}"/></label><label>${T('openUntil')}<input type="date" data-k="ed_close" value="${esc(f.ed_close)}"/></label></div>
-        <div class="row"><button class="btn sec sm" data-act="saveDates">${T('saveDates')}</button></div>${log.length ? `<div class="muted"><b>${T('dateLog')}</b>${log.map(h => `<div>${fdt(h.at)} · ${esc(h.by_email || '')} · ${esc(h.detail)}</div>`).join('')}</div>` : ''}
+        <div class="col" id="cfg-dates"><div class="grid"><label>${T('openFrom')}<input type="date" data-k="ed_open" value="${esc(f.ed_open)}"/></label><label>${T('openUntil')}<input type="date" data-k="ed_close" value="${esc(f.ed_close)}"/></label><label>${T('mode')}<select data-k="ed_mode">${modeOpts(f.ed_mode || p.mode)}</select></label></div>
+        <div class="muted">${T('slugStays')} ?p=${esc(p.slug)}</div>
+        <div class="row"><button type="button" class="btn sec sm" data-act="saveDates">${T('saveDates')}</button></div></div>${log.length ? `<div class="muted"><b>${T('dateLog')}</b>${log.map(h => `<div>${fdt(h.at)} · ${esc(h.by_email || '')} · ${esc(h.detail)}</div>`).join('')}</div>` : ''}
         <div class="col" style="gap:6px"><b>${T('publicLink')}</b><input readonly value="${esc(link)}" onclick="this.select()"/>
           <div class="row"><button class="btn sm" data-act="copyLink" data-id="${p.id}">${T('copyLink')}</button><a class="btn sec sm" href="${esc(link)}" target="_blank" rel="noopener">${T('previewParents')}</a></div></div>
         <div class="col" style="gap:6px"><b>${T('iframeTitle')}</b><div class="muted">${T('iframeHint')}</div><textarea readonly rows="3" id="iframe-snippet" onclick="this.select()">${esc(iframeSnippet(p))}</textarea>
@@ -762,8 +792,12 @@
       const r = await rpc('admin_create_period', { p_school: el.dataset.id, p_open: f.np_open, p_close: f.np_close, p_mode: f.np_mode || 'mixed' }); if (r.error) return; A.newFor = null; await loadAll(); acts.cfg({ dataset: { id: r.data } }); toast(T('msgCreated')); },
     setStatus: async el => { const r = await rpc('admin_set_period_status', { p_period: el.dataset.id, p_status: el.value }); await loadAll(); if (!r.error) toast(T('msgSaved')); },
     copyLink: async el => { const u = publicUrl(D().per[el.dataset.id]); try { await navigator.clipboard.writeText(u); toast(T('copied')); } catch (e) { prompt(T('publicLink'), u); } },
-    cfg: el => { const p = D().per[el.dataset.id]; if (A.cfg !== p.id) { A.editProd = null; blankGarment(); } A.cfg = p.id; A.f.ed_open = p.open_date; A.f.ed_close = p.close_date; render(); const b = document.getElementById('cfg'); if (b) b.scrollIntoView({ block: 'start' }); }, closeCfg: () => { A.cfg = null; render(); },
-    saveDates: async () => { if (!A.f.ed_open || !A.f.ed_close || A.f.ed_close < A.f.ed_open) return toast(T('dateErr')); const r = await rpc('admin_update_dates', { p_period: A.cfg, p_open: A.f.ed_open, p_close: A.f.ed_close }); await loadAll(); if (!r.error) toast(T('msgSaved')); },
+    cfg: el => { const p = D().per[el.dataset.id]; if (!p) return; if (A.cfg !== p.id) { A.editProd = null; blankGarment(); } A.cfg = p.id; A.f.ed_open = p.open_date; A.f.ed_close = p.close_date; A.f.ed_mode = p.mode || 'mixed'; render(); const b = document.getElementById('cfg'); if (b) b.scrollIntoView({ block: 'start' }); }, closeCfg: () => { A.cfg = null; render(); },
+    editPeriod: el => { const p = D().per[el.dataset.id]; if (!p) return; if (A.editPeriod === p.id) { A.editPeriod = null; render(); return; } A.editPeriod = p.id; A.f.pe_open = p.open_date; A.f.pe_close = p.close_date; A.f.pe_mode = p.mode || 'mixed'; render(); const b = document.getElementById('period-edit'); if (b) b.scrollIntoView({ block: 'nearest' }); },
+    cancelEditPeriod: () => { A.editPeriod = null; render(); },
+    savePeriodEdit: async el => { const id = el.dataset.id, before = D().per[id]; const r = await savePeriodSettings(id, A.f.pe_open, A.f.pe_close, A.f.pe_mode || (before && before.mode) || 'mixed'); if (r.error) return; A.editPeriod = null; if (A.cfg === id) { A.f.ed_open = A.f.pe_open; A.f.ed_close = A.f.pe_close; A.f.ed_mode = A.f.pe_mode; } await loadAll(); const after = D().per[id]; if (before && after && before.slug !== after.slug) return toast(T('x_slug_protected')); toast(T('msgSaved')); },
+    deletePeriod: async el => { const id = el.dataset.id, p = D().per[id]; if (!p) return; const link = periodLinks(id); if (link.orders) return toast(T('closeInstead')); if (link.deliveries) return toast(T('closeInsteadDel')); const school = (D().sch[p.school_id] || {}).name || ''; if (!window.confirm(T('deletePeriodAsk').replace('{s}', school).replace('{d}', rng(p)))) return; const r = await rpc('admin_delete_period', { p_period: id }); if (r.error) return; if (A.cfg === id) A.cfg = null; if (A.editPeriod === id) A.editPeriod = null; if (A.fPeriod === id) A.fPeriod = 'all'; await loadAll(); toast(T('periodDeleted')); },
+    saveDates: async () => { const before = D().per[A.cfg]; const mode = A.f.ed_mode || (before && before.mode) || 'mixed'; const r = await savePeriodSettings(A.cfg, A.f.ed_open, A.f.ed_close, mode); if (r.error) return; await loadAll(); const after = D().per[A.cfg]; if (before && after && before.slug !== after.slug) return toast(T('x_slug_protected')); toast(T('msgSaved')); },
     addGroup: async () => { const f = A.f; if (!(f.gr_teacher || '').trim()) return; const { error } = await sb().from('groups').insert({ period_id: A.cfg, teacher: f.gr_teacher.trim(), grade: f.gr_grade || '', room: f.gr_room || '', sort: 999 }); if (error) return toast(errMsg(error)); Object.assign(f, { gr_teacher: '', gr_grade: '', gr_room: '' }); await loadAll(); },
     delGroup: async el => { const { error } = await sb().from('groups').delete().eq('id', el.dataset.id); if (error) return toast(T('msgGroupUsed')); await loadAll(); },
     toggleProduct: async el => { const r = await rpc('admin_set_product_enabled', { p_id: el.dataset.id, p_enabled: el.checked }); await loadAll(); if (!r.error) toast(T('msgSaved')); },

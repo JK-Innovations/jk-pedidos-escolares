@@ -46,7 +46,7 @@ copyNote: ['Se copian maestras y catálogo del período anterior. No se copian p
 dates: ['Fechas', 'Dates'], configure: ['Configurar', 'Configure'], close2: ['Cerrar', 'Close'], publicLink: ['Enlace público', 'Public link'], copyLink: ['Copiar enlace', 'Copy link'], copied: ['Enlace copiado.', 'Link copied.'],
 validation: ['Validación antes de abrir', 'Checks before opening'], validOk: ['Lista para abrir.', 'Ready to open.'], vGroups: ['Agrega al menos una maestra o grupo.', 'Add at least one teacher or group.'], vProducts: ['Habilita al menos una prenda que acepte pedidos.', 'Enable at least one garment that accepts orders.'],
 wStaff: ['{n}: tallas por confirmar; no acepta pedidos.', '{n}: sizes to be confirmed; does not accept orders.'], wSizes: ['{n}: tallas pendientes de confirmar; no disponibles.', '{n}: sizes pending confirmation; not available.'], wColor: ['{n}: nombre de color por confirmar.', '{n}: color name to be confirmed.'],
-editDates: ['Fechas del período', 'Period dates'], saveDates: ['Guardar fechas', 'Save dates'], dateLog: ['Registro de cambios de fechas', 'Date change log'], dateErr: ['Fechas inválidas.', 'Invalid dates.'],
+editDates: ['Fechas del período', 'Period dates'], saveDates: ['Guardar fechas y modalidad', 'Save dates and mode'], dateLog: ['Registro de cambios de fechas', 'Date change log'], dateErr: ['Fechas inválidas.', 'Invalid dates.'],
 groups: ['Maestras, grados y salones', 'Teachers, grades and rooms'], addGroup: ['Agregar grupo', 'Add group'], catalog: ['Catálogo', 'Catalog'], catVariants: ['Colores y tallas', 'Colors and sizes'], design: ['Logo o diseño', 'Logo or design'], pers: ['Personalización', 'Personalization'],
 refPrice: ['Precio base de referencia', 'Base reference price'], priceMapLbl: ['Precios por talla (ej. 2XL:14, 3XL:16)', 'Prices by size (e.g. 2XL:14, 3XL:16)'], available: ['Habilitada', 'Enabled'],
 priceNote: ['Cambiar precios no modifica pedidos ya registrados; cada línea conserva el precio con que se registró. Para habilitar 2XL/3XL, agrégalas a las tallas adultas.', 'Changing prices does not change submitted orders; each line keeps the price it was submitted with. To enable 2XL/3XL, add them to the adult sizes.'],
@@ -229,4 +229,18 @@ eStudent:['Escribe el nombre y apellido del alumno.','Enter the student’s full
 eStudentBad:['El nombre del alumno puede tener hasta 120 caracteres.','The student name can be up to 120 characters.'],
 x_student_name_required:['Escribe el nombre y apellido del alumno.','Enter the student’s full name.'],
 x_student_name_invalid:['El nombre del alumno no es válido.','The student name is not valid.']
+});
+Object.assign(window.JK_DICT, {
+editPeriod:['Editar fechas y modalidad','Edit dates and mode'],
+deletePeriod:['Eliminar período','Delete period'],
+deletePeriodAsk:['¿Eliminar el período {d} de {s}? Se quitan sus prendas y maestras, y ese enlace público deja de funcionar. Los pedidos no se borran: si ya hay alguno, o hay entregas, no se elimina nada.','Delete the period {d} of {s}? Its garments and teachers are removed, and that public link stops working. Orders are not deleted: if any exist, or there are deliveries, nothing is removed.'],
+closeInstead:['Este período tiene pedidos, así que no se elimina. Puedes marcarlo como Cerrado.','This period has orders, so it is not deleted. You can set it to Closed.'],
+closeInsteadDel:['Este período tiene entregas, así que no se elimina. Puedes marcarlo como Cerrado.','This period has deliveries, so it is not deleted. You can set it to Closed.'],
+periodDeleted:['Período eliminado.','Period deleted.'],
+slugStays:['El enlace público no cambia.','The public link does not change.'],
+x_period_has_orders:['No se eliminó: este período tiene pedidos, aunque estén cancelados. Márcalo como Cerrado.','Not deleted: this period has orders, including cancelled ones. Set it to Closed.'],
+x_period_has_deliveries:['No se eliminó: este período tiene entregas registradas.','Not deleted: this period has deliveries recorded.'],
+x_period_not_empty:['No se eliminó: todavía hay datos ligados a este período. Los pedidos no se borran.','Not deleted: something is still tied to this period. Orders are not removed.'],
+x_slug_protected:['No se guardó porque el enlace público no se puede cambiar.','Not saved, because the public link cannot be changed.'],
+x_needPeriodSql:['Falta aplicar en Supabase el SQL supabase/migrations/20261209023218_admin_delete_and_edit_period.sql. Hasta entonces no se puede eliminar un período ni cambiar la modalidad. Las fechas se pueden guardar igual si no cambias la modalidad.','The SQL supabase/migrations/20261209023218_admin_delete_and_edit_period.sql still needs to be applied in Supabase. Until then a period cannot be deleted and the registration mode cannot be changed. Dates can still be saved if you leave the mode as it is.']
 });
